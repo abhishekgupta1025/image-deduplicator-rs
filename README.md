@@ -4,7 +4,7 @@ A multi-threaded, pixel-precise image deduplication and consolidation engine bui
 
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-9%20passed-brightgreen.svg)](tests/)
+[![Tests](https://img.shields.io/badge/tests-13%20passed-brightgreen.svg)](tests/)
 
 ---
 
@@ -134,12 +134,6 @@ project-root/
   ]
 }
 ```
-
----
-
-## Technical Documentation
-
-Detailed architecture design, mathematical formulations of YIQ color metrics, concurrency trade-offs, and scaling considerations are documented in [GUIDE.md](GUIDE.md).
 
 ---
 
