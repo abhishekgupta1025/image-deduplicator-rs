@@ -1,0 +1,112 @@
+use image::{ImageBuffer, Rgba};
+use image_deduplicator::pipeline::pixelmatch_diff_zero;
+use image_deduplicator::report::{build, rel, Summary};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+#[test]
+fn test_pixelmatch_threshold_matrix() {
+    let width = 50;
+    let height = 50;
+    let mut base: ImageBuffer<Rgba<u8>, Vec<u8>> = ImageBuffer::new(width, height);
+    for pixel in base.pixels_mut() {
+        *pixel = Rgba([120, 140, 160, 255]);
+    }
+
+    // Exact clone
+    let clone = base.clone();
+    assert!(pixelmatch_diff_zero(&base, &clone, width, height, 0.1));
+
+    // Slight shift within 0.1 threshold (YIQ delta small)
+    let mut slight_shift = base.clone();
+    for pixel in slight_shift.pixels_mut() {
+        *pixel = Rgba([121, 140, 159, 255]);
+    }
+    assert!(pixelmatch_diff_zero(&base, &slight_shift, width, height, 0.1));
+
+    // Single pixel significant change
+    let mut corrupted = base.clone();
+    corrupted.put_pixel(10, 10, Rgba([255, 0, 0, 255]));
+    assert!(!pixelmatch_diff_zero(&base, &corrupted, width, height, 0.1));
+}
+
+#[test]
+fn test_transitive_chain_resolution() {
+    let root = PathBuf::from("/mock/root");
+    let p0 = root.join("images/img_a.png");
+    let p1 = root.join("images/img_b.png");
+    let p2 = root.join("images/img_c.png");
+    let p3 = root.join("images/img_d.png");
+
+    let all_paths = vec![p0.clone(), p1.clone(), p2.clone(), p3.clone()];
+
+    // Chain: 3 -> 2 -> 1 -> 0
+    let mut duplicate_of = HashMap::new();
+    duplicate_of.insert(3, 2);
+    duplicate_of.insert(2, 1);
+    duplicate_of.insert(1, 0);
+
+    let mut replacements = HashMap::new();
+    replacements.insert(0, "images/img_a.png".to_string());
+    replacements.insert(1, "images/img_a.png".to_string());
+    replacements.insert(2, "images/img_a.png".to_string());
+    replacements.insert(3, "images/img_a.png".to_string());
+
+    let mut canonical_refs = HashMap::new();
+    canonical_refs.insert(p0.clone(), "https://cdn.com/a.png".to_string());
+    canonical_refs.insert(p1.clone(), "https://cdn.com/b.png".to_string());
+    canonical_refs.insert(p2.clone(), "https://cdn.com/c.png".to_string());
+    canonical_refs.insert(p3.clone(), "https://cdn.com/d.png".to_string());
+
+    let mut file_references = HashMap::new();
+    file_references.insert(
+        root.join("data.json"),
+        vec![
+            ("https://cdn.com/a.png".to_string(), p0.clone()),
+            ("https://cdn.com/b.png".to_string(), p1.clone()),
+            ("https://cdn.com/c.png".to_string(), p2.clone()),
+            ("https://cdn.com/d.png".to_string(), p3.clone()),
+        ],
+    );
+
+    let summary = Summary {
+        total_images_scanned: 4,
+        ..Default::default()
+    };
+
+    let report = build(
+        &root,
+        summary,
+        &[],
+        &file_references,
+        &canonical_refs,
+        &replacements,
+        &duplicate_of,
+        &all_paths,
+    );
+
+    assert_eq!(report.summary.unique_images, 1);
+    assert_eq!(report.summary.total_duplicates_found, 3);
+
+    let updates = report.code_updates.get("data.json").unwrap();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].replace_with, "https://cdn.com/a.png");
+    assert_eq!(
+        updates[0].original_references,
+        vec![
+            "https://cdn.com/b.png".to_string(),
+            "https://cdn.com/c.png".to_string(),
+            "https://cdn.com/d.png".to_string()
+        ]
+    );
+}
+
+#[test]
+fn test_relative_path_helper() {
+    let root = PathBuf::from("/home/user/project");
+    let file = PathBuf::from("/home/user/project/src/components/logo.png");
+    assert_eq!(rel(&root, &file), "src/components/logo.png");
+
+    let outside = PathBuf::from("/opt/other/logo.png");
+    assert_eq!(rel(&root, &outside), "/opt/other/logo.png");
+}

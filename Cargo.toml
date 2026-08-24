@@ -1,0 +1,31 @@
+[package]
+name = "image-deduplicator"
+version = "1.0.0"
+edition = "2021"
+description = "Pixel-precise image deduplication tool with URL download support"
+
+[dependencies]
+rayon = "1.10"
+sha2 = "0.10"
+md-5 = "0.10"
+image = { version = "0.25", default-features = false, features = [
+  "png",
+  "jpeg",
+  "gif",
+  "webp",
+  "tiff",
+  "bmp",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs"] }
+regex = "1"
+walkdir = "2"
+anyhow = "1"
+hex = "0.4"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
