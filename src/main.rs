@@ -6,8 +6,6 @@ fn main() -> Result<()> {
     let start = Instant::now();
     let root = std::env::current_dir()?;
 
-    // The tool may be run from inside its own folder (like the JS version);
-    // in that case operate on the parent directory.
     let root = if root.file_name().map(|n| n == "image-deduplicator-rs").unwrap_or(false) {
         root.parent()
             .map(|p| p.to_path_buf())
@@ -16,7 +14,7 @@ fn main() -> Result<()> {
         root
     };
 
-    println!("Scanning project root: {}", root.display());
+    println!("Project root: {}", root.display());
 
     let summary = tokio::runtime::Runtime::new()?.block_on(pipeline::run(&root))?;
 

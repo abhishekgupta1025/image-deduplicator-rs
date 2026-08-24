@@ -3,8 +3,6 @@ use md5::{Digest, Md5};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-/// Download all unique URLs concurrently and store them under `dest_dir`.
-/// Returns a map url -> local file path, and a list of failed (url, error) tuples.
 pub async fn download_urls(
     urls: &[String],
     dest_dir: &Path,
@@ -39,13 +37,13 @@ pub async fn download_urls(
     let mut map = HashMap::new();
     let mut failures = Vec::new();
     for handle in handles {
-        let (url, result) = handle.await.expect("download task panicked");
+        let (url, result) = handle.await.expect("download worker panicked");
         match result {
             Ok(path) => {
                 map.insert(url, path);
             }
             Err(e) => {
-                eprintln!("  Failed to download {url}: {e}");
+                eprintln!("  Failed downloading {url}: {e}");
                 failures.push((url, e));
             }
         }
@@ -63,7 +61,6 @@ async fn fetch_one(client: &reqwest::Client, url: &str, dest_dir: &Path) -> Resu
         .map_err(|e| anyhow!("{e}"))?;
 
     let bytes = res.bytes().await.map_err(|e| anyhow!("{e}"))?;
-
     let ext = extract_extension(url);
 
     let mut hasher = Md5::new();

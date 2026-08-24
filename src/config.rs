@@ -4,14 +4,14 @@ pub const IMAGE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "gif", "svg", "tiff", "bmp",
 ];
 
-/// Top-level folders to scan in the project root (empty = only root-level files
-/// plus auto-discovered references, matching the JS default config).
+/// Top-level directories within the project root to scan for images.
+/// When empty, only text files and explicit references are processed.
 pub const INCLUDE_FOLDERS: &[&str] = &[];
 
-/// Specific text files (by name) to scan for image references.
+/// Target files to inspect for image references and URLs.
 pub const INCLUDE_FILES: &[&str] = &["options.json"];
 
-/// Additional directories outside the project to scan for images.
+/// Optional absolute paths to external directories containing image assets.
 pub const INCLUDE_EXTERNAL_PATHS: &[&str] = &[];
 
 pub const SKIP_DIRS: &[&str] = &[
@@ -19,9 +19,8 @@ pub const SKIP_DIRS: &[&str] = &[
     "images",
     "images_replaced",
     "images_downloaded",
-    "image-deduplicator",
-    "image-deduplicator-rs",
     "target",
+    ".git",
 ];
 
 pub fn is_image_file(name: &str) -> bool {

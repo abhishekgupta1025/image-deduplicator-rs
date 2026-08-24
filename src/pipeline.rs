@@ -18,7 +18,6 @@ pub async fn run(root: &Path) -> Result<Summary> {
     let images_replaced_dir = root.join("images_replaced");
     let images_downloaded_dir = root.join("images_downloaded");
 
-    // Fresh output dirs
     for dir in [&images_dir, &images_replaced_dir, &images_downloaded_dir] {
         if dir.exists() {
             std::fs::remove_dir_all(dir)?;
@@ -26,9 +25,6 @@ pub async fn run(root: &Path) -> Result<Summary> {
         std::fs::create_dir_all(dir)?;
     }
 
-    // ---------- Phase 0: scan text files & download URLs ----------
-    println!("\nPhase 0: Scanning text files and downloading remote URLs...");
-    // (?i) for case-insensitive matching (.png, .PNG, .jpg, .JPG, .jpeg, etc.)
     let img_ref_regex = Regex::new(
         r#"(?i)(?:['"(])((?:https?:[\\/]+|\.{0,2}[\\/]*)[a-zA-Z0-9_\-/ .:%\\]+\.(?:png|jpg|jpeg|webp|gif|svg|tiff|bmp)(?:\\*[\?&][a-zA-Z0-9_\-=&.%]*)?)(?:\\*['")])"#,
     )?;
@@ -77,9 +73,12 @@ pub async fn run(root: &Path) -> Result<Summary> {
 
     all_urls.sort();
     all_urls.dedup();
+
     println!(
-        "  Found {total_references} references, {} unique URLs",
-        all_urls.len()
+        "Found {} references and {} unique remote URLs across {} files.",
+        total_references,
+        all_urls.len(),
+        text_files.len()
     );
 
     let (url_to_path, failures) = download::download_urls(&all_urls, &images_downloaded_dir).await;
@@ -122,17 +121,16 @@ pub async fn run(root: &Path) -> Result<Summary> {
     }
 
     if all_image_paths.is_empty() {
-        println!("No images found to process.");
+        println!("No images discovered to process.");
         for dir in [&images_dir, &images_replaced_dir, &images_downloaded_dir] {
             let _ = std::fs::remove_dir_all(dir);
         }
         return Ok(Summary::default());
     }
 
-    println!("\nFound {} images to analyze.", all_image_paths.len());
+    println!("Analyzing {} total image candidates...", all_image_paths.len());
 
-    // ---------- Phase 1: SHA256 hash dedup ----------
-    println!("Phase 1: Hash-based deduplication (byte-identical files)...");
+    // Step 1: Fast SHA-256 pre-filtering for byte-identical files
     let hashes: Vec<Option<[u8; 32]>> = all_image_paths
         .par_iter()
         .map(|p| {
@@ -145,7 +143,7 @@ pub async fn run(root: &Path) -> Result<Summary> {
         .collect();
 
     let mut hashmap: HashMap<[u8; 32], usize> = HashMap::new();
-    let mut duplicate_of: HashMap<usize, usize> = HashMap::new(); // dup_idx -> winner_idx
+    let mut duplicate_of: HashMap<usize, usize> = HashMap::new();
     let mut hash_duplicates_count = 0usize;
     let mut unique_by_hash: Vec<usize> = Vec::new();
 
@@ -164,17 +162,14 @@ pub async fn run(root: &Path) -> Result<Summary> {
             None => unique_by_hash.push(i),
         }
     }
+
     println!(
-        "  -> {} byte-identical duplicates found instantly.",
-        hash_duplicates_count
-    );
-    println!(
-        "  -> {} files remain for pixel comparison.\n",
+        "Identified {} byte-identical duplicates; {} candidate images remain for pixel inspection.",
+        hash_duplicates_count,
         unique_by_hash.len()
     );
 
-    // ---------- Phase 2: decode & dimension bucketing ----------
-    println!("Phase 2: Decoding images and bucketing by dimensions...");
+    // Step 2: Decode and bucket by dimensions
     struct Decoded {
         idx: usize,
         width: u32,
@@ -196,7 +191,7 @@ pub async fn run(root: &Path) -> Result<Summary> {
             }
             Err(e) => {
                 eprintln!(
-                    "  Failed to decode image {}: {e}",
+                    "  Unable to decode image {}: {e}",
                     all_image_paths[i].display()
                 );
                 None
@@ -215,16 +210,16 @@ pub async fn run(root: &Path) -> Result<Summary> {
     for d in decoded.into_iter().flatten() {
         buckets.entry((d.width, d.height)).or_default().push(d);
     }
+
+    let singletons = buckets.values().filter(|b| b.len() == 1).count();
     println!(
-        "  -> {} dimension buckets ({} singleton).\n",
+        "Partitioned images into {} dimension buckets ({} singletons automatically unique).",
         buckets.len(),
-        buckets.values().filter(|b| b.len() == 1).count()
+        singletons
     );
 
-    // ---------- Phase 3: pixel comparison within buckets ----------
-    println!("Phase 3: Pixel-by-pixel comparison within dimension buckets...");
+    // Step 3: Pixel-level comparison within buckets
     let pixel_comparisons = AtomicUsize::new(0);
-
     let replacements: Mutex<HashMap<usize, String>> = Mutex::new(HashMap::new());
     let duplicate_of_mutex: Mutex<HashMap<usize, usize>> = Mutex::new(duplicate_of);
     let save_mutex = Mutex::new(());
@@ -274,8 +269,7 @@ pub async fn run(root: &Path) -> Result<Summary> {
     let mut duplicate_of = duplicate_of_mutex.into_inner().unwrap();
     let mut replacements = replacements.into_inner().unwrap();
 
-    // ---------- Phase 4: resolve transitive duplicate chains ----------
-    println!("\nPhase 4: Resolving hash-based duplicates...");
+    // Step 4: Resolve transitive duplicate relationships (path compression)
     for i in 0..all_image_paths.len() {
         if duplicate_of.contains_key(&i) {
             let mut winner = i;
@@ -283,7 +277,7 @@ pub async fn run(root: &Path) -> Result<Summary> {
             visited.insert(winner);
             while let Some(&next) = duplicate_of.get(&winner) {
                 if !visited.insert(next) {
-                    break; // break cycle if any
+                    break;
                 }
                 winner = next;
             }
@@ -294,8 +288,7 @@ pub async fn run(root: &Path) -> Result<Summary> {
         }
     }
 
-    // ---------- Phase 5: report and inspection directory ----------
-    println!("\nPhase 5: Generating report and inspection directory...");
+    // Step 5: Generate output reports and inspection directories
     let elapsed = start_time.elapsed().as_secs_f64();
 
     let summary = Summary {
@@ -331,7 +324,6 @@ pub async fn run(root: &Path) -> Result<Summary> {
         &replacements,
     )?;
 
-    // Cleanup temporary downloaded images folder
     if images_downloaded_dir.exists() {
         let _ = std::fs::remove_dir_all(&images_downloaded_dir);
     }
@@ -344,8 +336,7 @@ fn load_rgba_normalized(path: &Path) -> Result<RgbaImage> {
     Ok(img.to_rgba8())
 }
 
-/// Pixel comparison matching pixelmatch with threshold.
-/// Returns true if images have diff == 0 (all pixels match within threshold).
+/// Compares two RGBA buffers in YIQ color space with an early-exit threshold test.
 pub fn pixelmatch_diff_zero(
     a: &RgbaImage,
     b: &RgbaImage,
@@ -360,7 +351,6 @@ pub fn pixelmatch_diff_zero(
         return false;
     }
 
-    // Fast-path: exact byte identity
     if a_bytes == b_bytes {
         return true;
     }
@@ -468,7 +458,6 @@ fn build_inspection_dirs(
         let sub_dir = replaced_dir.join(&sub_dir_name);
         std::fs::create_dir_all(&sub_dir)?;
 
-        // Copy the unique image itself as "new_image<ext>"
         let canonical = root.join(new_src);
         if canonical.is_file() {
             let ext = canonical
@@ -581,7 +570,6 @@ mod tests {
         for x in 0..10 {
             for y in 0..10 {
                 img1.put_pixel(x, y, image::Rgba([100, 150, 200, 255]));
-                // slight color difference (within 0.1 threshold)
                 img2.put_pixel(x, y, image::Rgba([101, 150, 199, 255]));
             }
         }
