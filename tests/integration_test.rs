@@ -1,11 +1,12 @@
 use image::{ImageBuffer, Rgba};
-use image_deduplicator::pipeline::pixelmatch_diff_zero;
+use image_deduplicator::engine::{DeduplicationGraph, ImageComparator, YiqPixelComparator};
 use image_deduplicator::report::{build, rel, Summary};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 #[test]
 fn test_pixelmatch_threshold_matrix() {
+    let cmp = YiqPixelComparator::default();
     let width = 50;
     let height = 50;
     let mut base: ImageBuffer<Rgba<u8>, Vec<u8>> = ImageBuffer::new(width, height);
@@ -15,19 +16,33 @@ fn test_pixelmatch_threshold_matrix() {
 
     // Exact clone
     let clone = base.clone();
-    assert!(pixelmatch_diff_zero(&base, &clone, width, height, 0.1));
+    assert!(cmp.are_identical(&base, &clone, width, height));
 
     // Slight shift within 0.1 threshold (YIQ delta small)
     let mut slight_shift = base.clone();
     for pixel in slight_shift.pixels_mut() {
         *pixel = Rgba([121, 140, 159, 255]);
     }
-    assert!(pixelmatch_diff_zero(&base, &slight_shift, width, height, 0.1));
+    assert!(cmp.are_identical(&base, &slight_shift, width, height));
 
     // Single pixel significant change
     let mut corrupted = base.clone();
     corrupted.put_pixel(10, 10, Rgba([255, 0, 0, 255]));
-    assert!(!pixelmatch_diff_zero(&base, &corrupted, width, height, 0.1));
+    assert!(!cmp.are_identical(&base, &corrupted, width, height));
+}
+
+#[test]
+fn test_deduplication_graph_union_find() {
+    let mut graph = DeduplicationGraph::new();
+    graph.record_duplicate(3, 2);
+    graph.record_duplicate(2, 1);
+    graph.record_duplicate(1, 0);
+
+    graph.flatten(4);
+    assert_eq!(graph.find_canonical(3), 0);
+    assert_eq!(graph.find_canonical(2), 0);
+    assert_eq!(graph.find_canonical(1), 0);
+    assert_eq!(graph.find_canonical(0), 0);
 }
 
 #[test]
