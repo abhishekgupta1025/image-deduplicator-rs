@@ -125,3 +125,94 @@ fn test_relative_path_helper() {
     let outside = PathBuf::from("/opt/other/logo.png");
     assert_eq!(rel(&root, &outside), "/opt/other/logo.png");
 }
+
+#[test]
+fn test_failed_files_not_counted_as_duplicates() {
+    let root = PathBuf::from("/mock/failed_test");
+    let p0 = root.join("assets/ok.png");
+    let p1 = root.join("assets/bad.png");
+    let all_paths = vec![p0, p1];
+
+    let file_references = HashMap::new();
+    let canonical_refs = HashMap::new();
+    let duplicate_of = HashMap::new();
+    let mut replacements = HashMap::new();
+    replacements.insert(0, "images/ok.png".to_string());
+
+    let summary = Summary {
+        total_images_scanned: 2,
+        failed_files: 1,
+        ..Default::default()
+    };
+
+    let report = build(
+        &root,
+        summary,
+        &[],
+        &file_references,
+        &canonical_refs,
+        &replacements,
+        &duplicate_of,
+        &all_paths,
+    );
+
+    assert_eq!(report.summary.unique_images, 1);
+    assert_eq!(report.summary.failed_files, 1);
+    assert_eq!(report.summary.total_duplicates_found, 0);
+}
+
+#[tokio::test]
+async fn test_pipeline_svg_hash_only_and_safety_guard() {
+    let root = std::env::temp_dir().join(format!("img_dedup_e2e_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let assets_dir = root.join("assets");
+    std::fs::create_dir_all(&assets_dir).unwrap();
+
+    // Two identical SVGs + one distinct SVG (SVGs must be treated as hash-only, not failed decodes)
+    std::fs::write(assets_dir.join("icon_a.svg"), b"<svg><circle r='5'/></svg>").unwrap();
+    std::fs::write(assets_dir.join("icon_b.svg"), b"<svg><circle r='5'/></svg>").unwrap();
+    std::fs::write(assets_dir.join("icon_c.svg"), b"<svg><rect width='4'/></svg>").unwrap();
+
+    // Two identical 4x4 PNGs via different pixel encodings (wait: identical bytes or identical pixels)
+    let img_a: ImageBuffer<Rgba<u8>, Vec<u8>> =
+        ImageBuffer::from_pixel(4, 4, Rgba([100, 120, 140, 255]));
+    let img_b: ImageBuffer<Rgba<u8>, Vec<u8>> =
+        ImageBuffer::from_pixel(4, 4, Rgba([101, 120, 140, 255]));
+    img_a.save(assets_dir.join("pixel_a.png")).unwrap();
+    img_b.save(assets_dir.join("pixel_b.png")).unwrap();
+
+    std::fs::write(
+        root.join("options.json"),
+        r#"[
+            "assets/icon_a.svg",
+            "assets/icon_b.svg",
+            "assets/icon_c.svg",
+            "assets/pixel_a.png",
+            "assets/pixel_b.png"
+        ]"#,
+    )
+    .unwrap();
+
+    let summary = image_deduplicator::pipeline::run(&root).await.unwrap();
+    assert_eq!(summary.failed_files, 0);
+    assert_eq!(summary.total_images_scanned, 5);
+    assert_eq!(summary.byte_identical_duplicates, 1); // icon_b == icon_a
+    assert_eq!(summary.unique_images, 3); // icon_a, icon_c, pixel_a
+    assert_eq!(summary.total_duplicates_found, 2); // icon_b + pixel_b
+    assert!(root.join("images/.image-dedup-managed").exists());
+
+    // Unique icon_c should NOT have an inspection folder, duplicate groups SHOULD.
+    assert!(!root.join("images_replaced/images_icon_c.svg").exists());
+    assert!(root.join("images_replaced/images_icon_a.svg").exists());
+
+    // Re-running on managed directory should succeed cleanly
+    let summary_second = image_deduplicator::pipeline::run(&root).await.unwrap();
+    assert_eq!(summary_second.total_images_scanned, 5);
+
+    // Safety guard: unmanaged non-empty `images/` must fail loudly
+    std::fs::remove_file(root.join("images/.image-dedup-managed")).unwrap();
+    let err = image_deduplicator::pipeline::run(&root).await.unwrap_err();
+    assert!(err.to_string().contains("unmanaged 'images/' directory"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

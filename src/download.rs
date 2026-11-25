@@ -1,21 +1,21 @@
 use anyhow::{anyhow, Result};
-use md5::{Digest, Md5};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 pub async fn download_urls(
     urls: &[String],
     dest_dir: &Path,
-) -> (HashMap<String, PathBuf>, Vec<(String, String)>) {
+) -> Result<(HashMap<String, PathBuf>, Vec<(String, String)>)> {
     if urls.is_empty() {
-        return (HashMap::new(), Vec::new());
+        return Ok((HashMap::new(), Vec::new()));
     }
 
     let client = reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (compatible; image-deduplicator/1.0)")
         .timeout(std::time::Duration::from_secs(30))
         .build()
-        .expect("failed to build HTTP client");
+        .map_err(|e| anyhow!("failed to build HTTP client: {e}"))?;
 
     let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(32));
     let mut handles = Vec::with_capacity(urls.len());
@@ -37,7 +37,9 @@ pub async fn download_urls(
     let mut map = HashMap::new();
     let mut failures = Vec::new();
     for handle in handles {
-        let (url, result) = handle.await.expect("download worker panicked");
+        let (url, result) = handle
+            .await
+            .map_err(|e| anyhow!("download worker panicked: {e}"))?;
         match result {
             Ok(path) => {
                 map.insert(url, path);
@@ -48,7 +50,7 @@ pub async fn download_urls(
             }
         }
     }
-    (map, failures)
+    Ok((map, failures))
 }
 
 async fn fetch_one(client: &reqwest::Client, url: &str, dest_dir: &Path) -> Result<PathBuf> {
@@ -63,7 +65,7 @@ async fn fetch_one(client: &reqwest::Client, url: &str, dest_dir: &Path) -> Resu
     let bytes = res.bytes().await.map_err(|e| anyhow!("{e}"))?;
     let ext = extract_extension(url);
 
-    let mut hasher = Md5::new();
+    let mut hasher = Sha256::new();
     hasher.update(url.as_bytes());
     let safe_name = format!("{}{}", hex::encode(hasher.finalize()), ext);
 

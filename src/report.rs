@@ -71,7 +71,13 @@ pub fn build(
         .collect::<std::collections::HashSet<_>>()
         .len();
     summary.unique_images = unique_count;
-    summary.total_duplicates_found = summary.total_images_scanned.saturating_sub(unique_count);
+    summary.total_duplicates_found = duplicate_of.len();
+
+    let path_to_idx: HashMap<&Path, usize> = all_paths
+        .iter()
+        .enumerate()
+        .map(|(i, p)| (p.as_path(), i))
+        .collect();
 
     let mut code_updates: BTreeMap<String, Vec<CodeUpdate>> = BTreeMap::new();
     for (file, refs) in file_references {
@@ -79,7 +85,7 @@ pub fn build(
         let mut grouped: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
         for (orig_ref, abs_path) in refs {
-            let Some(idx) = all_paths.iter().position(|p| p == abs_path) else {
+            let Some(&idx) = path_to_idx.get(abs_path.as_path()) else {
                 continue;
             };
             let mut winner = idx;

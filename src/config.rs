@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 pub const IMAGE_EXTENSIONS: &[&str] = &[
     "png", "jpg", "jpeg", "webp", "gif", "svg", "tiff", "bmp",
 ];
@@ -36,6 +34,4 @@ pub fn is_text_file(name: &str) -> bool {
     INCLUDE_FILES.contains(&name)
 }
 
-pub fn skip_dirs() -> HashSet<&'static str> {
-    SKIP_DIRS.iter().copied().collect()
-}
+

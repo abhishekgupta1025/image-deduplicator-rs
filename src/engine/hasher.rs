@@ -1,21 +1,21 @@
 use rayon::prelude::*;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::fs::File;
 use std::path::PathBuf;
 
 pub struct ChecksumFilter;
 
 impl ChecksumFilter {
-    /// Computes SHA-256 cryptographic hashes for all candidate files in parallel.
+    /// Streams SHA-256 cryptographic hashes for all candidate files in parallel.
     pub fn compute_hashes(paths: &[PathBuf]) -> Vec<Option<[u8; 32]>> {
         paths
             .par_iter()
             .map(|p| {
-                std::fs::read(p).ok().map(|data| {
-                    let mut h = Sha256::new();
-                    h.update(&data);
-                    h.finalize().into()
-                })
+                let mut file = File::open(p).ok()?;
+                let mut hasher = Sha256::new();
+                std::io::copy(&mut file, &mut hasher).ok()?;
+                Some(hasher.finalize().into())
             })
             .collect()
     }
