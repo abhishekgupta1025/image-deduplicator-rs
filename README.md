@@ -4,7 +4,7 @@ A multi-threaded, pixel-precise image deduplication and consolidation engine bui
 
 [![Rust](https://img.shields.io/badge/rust-1.75%2B-orange.svg)](https://www.rust-lang.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-13%20passed-brightgreen.svg)](tests/)
+[![Tests](https://img.shields.io/badge/tests-18%20passed-brightgreen.svg)](tests/)
 
 ---
 
@@ -16,10 +16,10 @@ This tool uses a multi-stage pruning pipeline to eliminate non-duplicates early:
 
 1. **Async Batch Downloader**: Fetches remote assets concurrently via Tokio with a semaphore pool of 32 workers.
 2. **SHA-256 Pre-filtering**: Catches byte-identical duplicates in parallel using Rayon without image decoding.
-3. **Spatial Dimension Bucketing**: Partitions images by resolution (`Width × Height`). Singletons are marked unique without comparison.
-4. **YIQ Perceptual Matching**: Compares candidate pairs using hardware `memcmp` fast paths and early-exit YIQ color delta checks (`pixelmatch` metric with threshold 0.1).
-5. **Transitive Chain Flattening**: Uses path compression to map all duplicate references directly to root canonical winners.
-6. **Thread-Safe Consolidation**: Renames and copies unique files to `images/` without race conditions.
+3. **Spatial Dimension Bucketing**: Partitions images by resolution (`Width × Height`) read from file headers only. Singletons are marked unique without ever being decoded; `.svg` files are deduplicated by hash only.
+4. **YIQ Perceptual Matching**: Decodes each multi-image bucket only while it is being compared, then checks candidate pairs using hardware `memcmp` fast paths and early-exit YIQ color delta checks over 4-pixel blocks (`pixelmatch` metric with threshold 0.1).
+5. **Transitive Chain Flattening**: An array-backed Disjoint-Set Union (path compression + union by rank) maps all duplicate references directly to their canonical winners.
+6. **Atomic Consolidation**: Copies unique files to `images/` using atomic `O_CREAT | O_EXCL` name reservation, so parallel workers never collide. A `.image-dedup-managed` marker makes the tool refuse to overwrite a non-empty `images/` folder it did not create.
 
 ---
 
@@ -65,10 +65,7 @@ Edit `src/config.rs` to set target files and directories:
 
 ```rust
 // Text files to scan for image paths/URLs (database dumps, HTML, CSS, JS, etc.)
-pub const INCLUDE_FILES: &[&str] = &[
-    "options.json",
-    "index.html",
-];
+pub const INCLUDE_FILES: &[&str] = &["options.json"];
 
 // Project directories to scan for local image files
 pub const INCLUDE_FOLDERS: &[&str] = &[];
@@ -81,7 +78,7 @@ pub const INCLUDE_EXTERNAL_PATHS: &[&str] = &[];
 
 ## Output Structure
 
-Running the engine produces three outputs in the project root:
+Running the engine produces three outputs in the project root (when run from inside `image-deduplicator-rs/`, the project root is its parent folder):
 
 ```
 project-root/
